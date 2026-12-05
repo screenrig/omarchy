@@ -2214,6 +2214,34 @@ class ShotRotation(unittest.TestCase):
         self.assertEqual(calls, ['"a"'])
         self.assertEqual(os.path.getmtime(helper.shot_path("scr_A")), mtime)
 
+    def test_a_screen_with_no_stored_still_is_read_once_until_its_next_capture(self):
+        calls = []
+
+        def api(method, path, body=None, **kw):
+            calls.append(path)
+            raise helper.Problem("The screenshot or its screen was not found in this project.", 404)
+        screens = [{"id": "scr_B"}]
+        with mock.patch.object(helper, "api", api):
+            for _ in range(3):
+                helper.fetch_all_shots(screens, self.follower.no_shot)
+        self.assertEqual(calls, ["/api/screens/scr_B/screenshot"])
+        self.follower.on_event({"type": "screen.screenshot_ready", "resource": {"id": "scr_B"}})
+        with mock.patch.object(helper, "api", api):
+            helper.fetch_all_shots(screens, self.follower.no_shot)
+        self.assertEqual(len(calls), 2)
+
+    def test_other_refusals_of_a_stored_still_are_read_again(self):
+        calls = []
+
+        def api(method, path, body=None, **kw):
+            calls.append(path)
+            raise helper.Problem("Busy.", 429, retry_after=5)
+        screens = [{"id": "scr_B"}]
+        with mock.patch.object(helper, "api", api):
+            helper.fetch_all_shots(screens, self.follower.no_shot)
+            helper.fetch_all_shots(screens, self.follower.no_shot)
+        self.assertEqual(len(calls), 2)
+
     def test_a_new_snapshot_wakes_the_rotation(self):
         with mock.patch.object(helper, "snapshot", return_value={"screens": []}), \
              mock.patch.object(helper, "menu_sync"):

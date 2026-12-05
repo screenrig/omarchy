@@ -35,7 +35,9 @@ Rules:
   panel tells it `shown` on stdin (`Follower.shot_turn`); a person's press is
   `shot ID` and comes first. It never asks over a pending capture and never
   refreshes the snapshot for a screenshot event: snapshot reads count toward
-  the hourly request cap, screenshot routes do not.
+  the hourly request cap, screenshot routes do not. A stored still that
+  answers 404 (an offline screen never captured) is not read again until
+  that screen's `screen.screenshot_ready`, a rotation capture or a resync.
 - The playlist list is the snapshot's heaviest read and has no lighter form: `Follower.refresh` pulls it
   only after a `playlist.*` event, a resync or `PLAYLISTS_REFETCH_S`, and keeps the names between refreshes.
 - A stored screenshot keeps the API's `ETag` beside it (`shots/ID.etag`, valid only for the image it names) and is read

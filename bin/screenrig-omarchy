@@ -582,16 +582,20 @@ def fetch_shot(screen_id, fresh=False):
     return shot_path(screen_id)
 
 
-def fetch_all_shots(screens):
-    """Latest stored screenshots for screens whose copy is older than ten minutes."""
+def fetch_all_shots(screens, missing=None):
+    """Latest stored screenshots for screens whose copy is older than ten minutes. `missing` holds the screens
+    the API answered 404 for (no still stored until someone requests a capture): they are not read again until
+    the caller forgets them, on the screen's next capture or a resync."""
     for s in screens:
-        path = shot_path(s["id"])
-        if os.path.exists(path) and time.time() - shot_checked(s["id"]) < 600:
+        if missing is not None and s["id"] in missing:
+            continue
+        if os.path.exists(shot_path(s["id"])) and time.time() - shot_checked(s["id"]) < 600:
             continue
         try:
             fetch_shot(s["id"])
-        except Problem:
-            pass
+        except Problem as err:
+            if err.status == 404 and missing is not None:
+                missing.add(s["id"])
 
 
 # ------------------------------------------------------------------- actions
@@ -2770,6 +2774,8 @@ class Follower:
         self.playlists = None
         self.playlists_stale = True
         self.playlists_at = 0.0
+        # Screens whose stored still answered 404: read again only after their next capture or a resync.
+        self.no_shot = set()
 
     def set_shown(self, shown):
         self.shown = shown
@@ -2826,6 +2832,7 @@ class Follower:
                 emit({"kind": "shooting", "id": sid})
                 fetch_shot(sid, fresh=True)
             if os.path.exists(path):
+                self.no_shot.discard(sid)
                 emit({"kind": "shot", "id": sid, "shot": path, "shot_mtime": int(os.path.getmtime(path))})
         except Problem as err:
             # A screen that cannot take one keeps its stored image; the panel shows nothing more.
@@ -2870,7 +2877,7 @@ class Follower:
                 menu_sync(self.snap)
             except OSError as err:
                 warn("menu sync failed: %s" % err)
-            fetch_all_shots(self.snap["screens"])
+            fetch_all_shots(self.snap["screens"], self.no_shot)
             emit(dict(self.snap, screens=[dict(s, shot=shot_path(s["id"]) if os.path.exists(shot_path(s["id"])) else "",
                                                shot_mtime=int(os.path.getmtime(shot_path(s["id"])))
                                                if os.path.exists(shot_path(s["id"])) else 0)
@@ -2937,6 +2944,9 @@ class Follower:
               "at": ev.get("at")})
         res = ev.get("resource") or {}
         sid = res.get("id", "")
+        if etype == "screen.screenshot_ready":
+            # The screen has a still now: the next refresh reads it.
+            self.no_shot.discard(sid)
         # Each change is said once; what a screen is now is kept whether or not it is said.
         if etype == "screen.offline":
             changed, kind = sid not in self.offline_notified, "offline"
@@ -2993,6 +3003,7 @@ class Follower:
                 if cursor is None and down_since is not None and time.time() - down_since >= STREAM_GAP_S:
                     # Nothing to resume from after a long gap: the stream starts at the head and replays nothing.
                     self.playlists_stale = True
+                    self.no_shot.clear()
                     self.dirty.set()
                 event, data, ident = "message", [], None
                 for raw in resp:
@@ -3010,6 +3021,7 @@ class Follower:
                             if event == "stream.resync_required":
                                 cursor = None
                                 self.playlists_stale = True
+                                self.no_shot.clear()
                                 self.dirty.set()
                             elif event not in ("stream.cursor", "problem"):
                                 try:
